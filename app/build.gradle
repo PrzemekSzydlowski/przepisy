@@ -10,8 +10,10 @@ android {
         applicationId "pl.przepisy.app"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        // numer wersji rośnie z każdym budowaniem na GitHubie
+        def run = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
+        versionCode 1 + run
+        versionName "1." + run
     }
 
     // Stały klucz w repozytorium, żeby każda nowa wersja instalowała się jako aktualizacja

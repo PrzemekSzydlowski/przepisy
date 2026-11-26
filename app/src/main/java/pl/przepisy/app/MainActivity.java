@@ -40,6 +40,9 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(true);
         s.setAllowContentAccess(true);
+        // strona z plików aplikacji może łączyć się z bazą Firebase
+        s.setAllowFileAccessFromFileURLs(true);
+        s.setAllowUniversalAccessFromFileURLs(true);
         s.setTextZoom(100);
 
         web.addJavascriptInterface(new Bridge(), "Android");

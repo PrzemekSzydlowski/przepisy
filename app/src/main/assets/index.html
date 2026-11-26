@@ -24,7 +24,10 @@ button{cursor:pointer}
 header{position:sticky;top:0;z-index:5;background:var(--red);color:#fff;padding:calc(env(safe-area-inset-top) + 14px) max(4vw,16px) 0}
 .top{display:flex;align-items:center;gap:12px;max-width:1100px;margin:auto}
 .top h1{font-size:30px;flex:1}
-.count{font-weight:800;font-size:14px;opacity:.9}
+.count{font-weight:700;font-size:13px;opacity:.9;max-width:1100px;margin:2px auto 0}
+.sync{border:0;border-radius:99px;background:rgba(255,255,255,.2);color:#fff;font-weight:800;font-size:13px;padding:8px 12px;min-height:36px}
+.code{font:800 20px/1.3 ui-monospace,monospace;letter-spacing:.04em;background:var(--card);border:2px dashed var(--red);border-radius:12px;padding:12px;text-align:center;overflow-wrap:anywhere;user-select:all}
+.big{width:100%;justify-content:center;min-height:52px;margin-top:10px}
 .search{max-width:1100px;margin:10px auto 0;display:flex;gap:8px}
 .search input{flex:1;height:46px;border:0;border-radius:14px;padding:0 14px 0 42px;font-size:16px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%23b52a17' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='8.5' cy='8.5' r='6'/%3E%3Cpath d='m13 13 5 5'/%3E%3C/svg%3E") 13px 50%/20px no-repeat;color:#2a1712}
 .favbtn{width:46px;height:46px;border:0;border-radius:14px;background:rgba(255,255,255,.18);display:grid;place-items:center}
@@ -117,7 +120,8 @@ input.f:focus,textarea:focus{border-color:var(--red);outline:0}
 </svg>
 
 <header>
-  <div class="top"><h1>Moje przepisy</h1><span class="count" id="count"></span></div>
+  <div class="top"><h1>Moje przepisy</h1><button class="sync" id="sync" hidden></button></div>
+  <p class="count" id="count"></p>
   <div class="search">
     <input id="q" type="search" placeholder="Szukaj przepisu lub składnika" aria-label="Szukaj">
     <button class="favbtn" id="favOnly" aria-pressed="false" aria-label="Tylko ulubione"><svg><use href="#i-heart"/></svg></button>
@@ -133,8 +137,13 @@ input.f:focus,textarea:focus{border-color:var(--red);outline:0}
     <p id="emptyP"></p>
   </div>
   <section class="bk">
+    <h3>Wspólna książka przepisów</h3>
+    <p class="hint" id="bookInfo"></p>
+    <div class="row" style="margin-top:10px"><button class="btn p" id="bShare">Wyślij kod</button><button class="btn" id="bChange">Zmień książkę</button></div>
+  </section>
+  <section class="bk" style="margin-top:24px">
     <h3>Kopia zapasowa</h3>
-    <p class="hint">Przepisy są zapisane tylko w tym telefonie. Co jakiś czas zapisz kopię, np. na Dysku Google.</p>
+    <p class="hint">Zapisuje wszystkie przepisy do pliku, np. na Dysk Google.</p>
     <div class="row" style="margin-top:10px"><button class="btn" id="bkOut">Zapisz kopię</button><label class="btn" for="bkIn" style="margin:0">Wczytaj kopię</label><input type="file" id="bkIn" hidden></div>
   </section>
 </main>
@@ -166,6 +175,19 @@ input.f:focus,textarea:focus{border-color:var(--red);outline:0}
   </form>
 </div>
 
+<div class="sheet" id="setup" role="dialog" aria-modal="true" aria-labelledby="sT">
+  <div class="pan">
+    <div class="ph2"><h2 id="sT">Książka przepisów</h2><button type="button" class="x" data-close aria-label="Zamknij">×</button></div>
+    <p>Przepisy w książce widzi i dodaje każdy, kto ma jej kod — np. cała rodzina.</p>
+    <button class="btn p big" id="sNew">Utwórz nową książkę</button>
+    <label for="sCode">Masz kod od kogoś? Wklej go tutaj</label>
+    <input class="f" id="sCode" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="xxxx-xxxx-xxxx-xxxx-xxxx-xxxx">
+    <button class="btn y big" id="sJoin">Dołącz do książki</button>
+    <button class="btn big" id="sLocal" style="background:transparent;border:2px solid var(--line)">Na razie tylko w telefonie</button>
+    <p class="hint" id="sMsg"></p>
+  </div>
+</div>
+
 <div class="sheet" id="view" role="dialog" aria-modal="true"><div class="pan dt" id="dt"></div></div>
 <div class="toast" id="toast" role="status"></div>
 
@@ -184,24 +206,119 @@ const srcOf=u=>/tiktok\.com/i.test(u||'')?'tt':/instagram\.com|instagr\.am/i.tes
 const SRC={tt:['i-tt','TikTok','Otwórz w TikToku'],ig:['i-ig','Instagram','Otwórz na Instagramie'],yt:['i-link','YouTube','Otwórz na YouTube'],web:['i-link','Link','Otwórz link']};
 const AND=window.Android;
 let recipes=[],cat='all',favOnly=false,editing=null,imgData='',formCat='obiad';
+const live=()=>recipes.filter(r=>!r.deleted);
 
-// --- storage: IndexedDB w telefonie ---
+// ---------- ustawienia ----------
+const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const lsSet=(k,v)=>{try{v===null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
+let book=lsGet('book'); // null = jeszcze nie wybrano, '' = tylko telefon
+
+// ---------- pamięć w telefonie (IndexedDB) ----------
 let idb=null;
 function openDb(){return new Promise((res,rej)=>{const r=indexedDB.open('przepisy',1);r.onupgradeneeded=()=>r.result.createObjectStore('r',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 function tx(mode,fn){return new Promise((res,rej)=>{const t=idb.transaction('r',mode),st=t.objectStore('r');const q=fn(st);t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error)})}
-async function put(r){
-  try{await tx('readwrite',st=>st.put(r))}catch(e){toast('Nie udało się zapisać');throw e}
-  const i=recipes.findIndex(x=>x.id===r.id);i<0?recipes.push(r):recipes[i]=r;render();
+const localPut=r=>tx('readwrite',st=>st.put(r));
+const localAll=async()=>(await tx('readonly',st=>st.getAll()))||[];
+const localClear=()=>tx('readwrite',st=>st.clear());
+function setLocal(r){const i=recipes.findIndex(x=>x.id===r.id);i<0?recipes.push(r):recipes[i]=r}
+
+// ---------- chmura (Firebase Firestore, REST) ----------
+const FB={key:'AIzaSyDEjgnIIL8Ss3B7GAVtPqVKhPof9AoJDBw',project:'przepisy-23622'};
+const API='https://firestore.googleapis.com/v1/projects/'+FB.project+'/databases/(default)/documents';
+const F={title:'s',cat:'s',url:'s',src:'s',time:'s',ing:'s',steps:'s',notes:'s',img:'s',fav:'b',deleted:'b',created:'i',updated:'i'};
+function enc(r){const o={};for(const k in F){const v=r[k];if(F[k]==='s')o[k]={stringValue:String(v??'')};else if(F[k]==='b')o[k]={booleanValue:!!v};else o[k]={integerValue:String(Math.round(+v||0))}}return o}
+function dec(d){const r={id:d.name.split('/').pop()},f=d.fields||{};for(const k in F){const v=f[k];if(!v)continue;r[k]=F[k]==='s'?(v.stringValue??''):F[k]==='b'?!!v.booleanValue:Number(v.integerValue||v.doubleValue||0)}return r}
+const colPath=()=>'/books/'+encodeURIComponent(book)+'/recipes';
+async function api(path,opt){
+  const r=await fetch(API+path+(path.includes('?')?'&':'?')+'key='+FB.key,opt);
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const t=await r.text();return t?JSON.parse(t):null;
 }
-async function del(id){await tx('readwrite',st=>st.delete(id));recipes=recipes.filter(r=>r.id!==id);render()}
+const pushOne=r=>api(colPath()+'/'+r.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:enc(r)})});
+async function listRemote(){
+  const out=[];let tok='';
+  do{const d=await api(colPath()+'?pageSize=300&mask.fieldPaths=updated&mask.fieldPaths=deleted'+(tok?'&pageToken='+encodeURIComponent(tok):''));
+    (d&&d.documents||[]).forEach(x=>out.push(dec(x)));tok=d&&d.nextPageToken||''}while(tok);
+  return out;
+}
+let syncing=false,again=false;
+function setSync(t,show=true){const b=$('sync');b.hidden=!show;b.textContent=t}
+async function sync(){
+  if(!book||!idb)return;
+  if(syncing){again=true;return}
+  syncing=true;setSync('Synchronizacja…');
+  try{
+    const remote=await listRemote(),rmap={};
+    for(const rm of remote){
+      rmap[rm.id]=rm;
+      const loc=recipes.find(x=>x.id===rm.id);
+      if(!loc||(rm.updated||0)>(loc.updated||0)){
+        const full=dec(await api(colPath()+'/'+rm.id));full.dirty=false;
+        await localPut(full);setLocal(full);
+      }
+    }
+    for(const loc of recipes.filter(x=>x.dirty)){
+      const rm=rmap[loc.id];
+      if(rm&&(rm.updated||0)>(loc.updated||0))continue;
+      const {dirty,...clean}=loc;await pushOne(clean);
+      const done={...loc,dirty:false};await localPut(done);setLocal(done);
+    }
+    render();refreshView();
+    setSync('W chmurze ✓');
+  }catch(e){
+    setSync(navigator.onLine===false?'Brak internetu':'Brak połączenia');
+  }
+  syncing=false;
+  if(again){again=false;sync()}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sync()});
+window.addEventListener('online',sync);
+setInterval(()=>{if(document.visibilityState==='visible')sync()},20000);
+$('sync').onclick=sync;
+
+// ---------- zapis / usuwanie ----------
+async function save(r){
+  r.updated=Date.now();r.dirty=!!book;
+  try{await localPut(r)}catch(e){toast('Nie udało się zapisać');throw e}
+  setLocal(r);render();sync();
+}
+async function remove(r){
+  if(book){await save({id:r.id,title:'',deleted:true,created:r.created||0,cat:r.cat})}
+  else{await tx('readwrite',st=>st.delete(r.id));recipes=recipes.filter(x=>x.id!==r.id);render()}
+}
+
+// ---------- książka: tworzenie / dołączanie ----------
+function newCode(){const a='abcdefghjkmnpqrstuvwxyz23456789',b=new Uint8Array(24);crypto.getRandomValues(b);let s='';b.forEach((x,i)=>{s+=(i&&i%4===0?'-':'')+a[x%a.length]});return s}
+const findCode=t=>{const m=String(t||'').toLowerCase().match(/[a-z0-9]{4}(?:-[a-z0-9]{4}){5}/);return m?m[0]:''};
+async function useBook(code){
+  if(!idb){toast('Chwileczkę, aplikacja się wczytuje…');return}
+  const prev=book;
+  if(prev&&prev!==code){await localClear();recipes=[]}        // inna książka: zaczynamy od jej przepisów
+  else{for(const r of recipes){r.dirty=true;r.updated=r.updated||r.created||Date.now();await localPut(r)}} // przenieś przepisy z telefonu
+  book=code;lsSet('book',code);updateBookInfo();render();close('setup');sync();
+}
+$('sNew').onclick=()=>{useBook(newCode());toast('Książka utworzona — wyślij kod rodzinie')};
+$('sJoin').onclick=()=>{const c=findCode($('sCode').value);if(!c){$('sMsg').textContent='To nie wygląda na kod książki. Kod ma 6 grup po 4 znaki, np. ab3k-9xq2-…';return}useBook(c);toast('Dołączono do książki')};
+$('sLocal').onclick=()=>{if(book===null){book='';lsSet('book','')}updateBookInfo();close('setup')};
+function openSetup(){$('sCode').value='';$('sMsg').textContent=book?'Uwaga: po zmianie książki zobaczysz przepisy z nowej książki zamiast obecnych (obecne zostają w starej książce).':'';$('sLocal').hidden=!!book;open('setup')}
+$('bChange').onclick=openSetup;
+const shareMsg=()=>'Dołącz do mojej książki przepisów w aplikacji „Moje przepisy”.\nOtwórz aplikację → Zmień książkę → wklej ten kod:\n\n'+book;
+$('bShare').onclick=()=>{if(!book){openSetup();return}AND?AND.shareText(shareMsg()):navigator.clipboard&&navigator.clipboard.writeText(book).then(()=>toast('Kod skopiowany'))};
+function updateBookInfo(){
+  if(book){$('bookInfo').innerHTML='Kod Twojej książki (wyślij go osobom, które mają widzieć i dodawać przepisy):<div class="code" style="margin-top:8px">'+esc(book)+'</div>';$('bShare').hidden=false;$('bChange').textContent='Zmień książkę'}
+  else{$('bookInfo').textContent='Przepisy są tylko w tym telefonie. Utwórz książkę albo dołącz kodem, żeby dzielić je z innymi.';$('bShare').hidden=true;$('bChange').textContent='Utwórz lub dołącz';setSync('',false)}
+}
+
 async function initStore(){
-  try{idb=await openDb();recipes=(await tx('readonly',st=>st.getAll()))||[]}
+  updateBookInfo();render();
+  if(book===null)openSetup();
+  try{idb=await Promise.race([openDb(),new Promise((_,rej)=>setTimeout(()=>rej('timeout'),8000))]);recipes=await localAll()}
   catch(e){toast('Błąd pamięci telefonu')}
-  render();
+  render();sync();
   window.onShared&&window.onShared();
 }
 
-// --- list ---
+// ---------- lista ----------
 $('tabs').innerHTML=CATS.map(c=>`<button class="tab" role="tab" data-k="${c.k}" style="--tc:${c.c}" aria-selected="${c.k===cat}"><svg><use href="#i-${c.k}"/></svg>${c.n}</button>`).join('');
 $('tabs').onclick=e=>{const b=e.target.closest('.tab');if(!b)return;cat=b.dataset.k;document.querySelectorAll('.tab').forEach(t=>t.setAttribute('aria-selected',t===b));render()};
 $('q').oninput=render;
@@ -217,18 +334,18 @@ function card(r){
 }
 const plural=n=>n===1?' przepis':(n%10>=2&&n%10<=4&&(n%100<10||n%100>=20))?' przepisy':' przepisów';
 function render(){
-  const q=$('q').value.trim().toLowerCase();
-  const list=recipes.filter(r=>(cat==='all'||r.cat===cat)&&(!favOnly||r.fav)&&(!q||(r.title+' '+(r.ing||'')+' '+(r.notes||'')).toLowerCase().includes(q)))
+  const q=$('q').value.trim().toLowerCase(),all=live();
+  const list=all.filter(r=>(cat==='all'||r.cat===cat)&&(!favOnly||r.fav)&&(!q||(r.title+' '+(r.ing||'')+' '+(r.notes||'')).toLowerCase().includes(q)))
     .sort((a,b)=>(b.fav?1:0)-(a.fav?1:0)||(b.created||0)-(a.created||0));
   $('grid').innerHTML=list.map(card).join('');
-  $('count').textContent=recipes.length?recipes.length+plural(recipes.length):'';
+  $('count').textContent=all.length?all.length+plural(all.length)+(book?' · wspólna książka':''):'';
   const em=!list.length;$('empty').hidden=!em;
-  if(em){$('emptyT').textContent=recipes.length?'Nic tu nie pasuje':'Pusto w tej szufladzie';
-    $('emptyP').textContent=recipes.length?'Zmień kategorię albo wyszukiwanie.':'Pod filmem w TikToku lub Instagramie kliknij Udostępnij → Moje przepisy. Albo dodaj przepis przyciskiem na dole.'}
+  if(em){$('emptyT').textContent=all.length?'Nic tu nie pasuje':'Pusto w tej szufladzie';
+    $('emptyP').textContent=all.length?'Zmień kategorię albo wyszukiwanie.':'Pod filmem w TikToku lub Instagramie kliknij Udostępnij → Moje przepisy. Albo dodaj przepis przyciskiem na dole.'}
 }
 $('grid').onclick=e=>{const b=e.target.closest('.rc');if(b)openView(b.dataset.id)};
 
-// --- sheets ---
+// ---------- okna ----------
 const open=id=>{$(id).classList.add('on');document.body.style.overflow='hidden'};
 const close=id=>{$(id).classList.remove('on');if(!document.querySelector('.sheet.on'))document.body.style.overflow=''};
 document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{if(e.target===s||e.target.closest('[data-close]'))close(s.id)}));
@@ -236,7 +353,7 @@ window.goBack=()=>{const s=[...document.querySelectorAll('.sheet.on')].pop();if(
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',2600)}
 window.toast=toast;
 
-// --- form ---
+// ---------- formularz ----------
 function drawCats(){$('fCats').innerHTML=CATS.slice(1).map(c=>`<button type="button" data-k="${c.k}" style="--tc:${c.c}" aria-pressed="${c.k===formCat}"><svg><use href="#i-${c.k}"/></svg>${c.n}</button>`).join('')}
 $('fCats').onclick=e=>{const b=e.target.closest('button');if(b){formCat=b.dataset.k;drawCats()}};
 function openForm(r){
@@ -249,10 +366,11 @@ function openForm(r){
 }
 $('add').onclick=()=>openForm();
 
-// udostępnione z innej aplikacji (TikTok, Instagram…)
 window.onShared=()=>{
   if(!AND||!idb)return;
   const t=AND.getShared();if(!t)return;
+  const code=findCode(t);
+  if(code&&!/https?:\/\//.test(t)){openSetup();$('sCode').value=code;return}
   const m=t.match(/https?:\/\/[^\s"'<>]+/);
   const rest=t.replace(m?m[0]:'','').trim();
   openForm();
@@ -265,9 +383,9 @@ window.onShared=()=>{
 $('fImg').onchange=()=>{
   const f=$('fImg').files[0];if(!f)return;
   const img=new Image(),u=URL.createObjectURL(f);
-  img.onload=()=>{const m=720,s=Math.min(1,m/Math.max(img.width,img.height)),cv=document.createElement('canvas');
+  img.onload=()=>{const m=640,s=Math.min(1,m/Math.max(img.width,img.height)),cv=document.createElement('canvas');
     cv.width=Math.round(img.width*s);cv.height=Math.round(img.height*s);cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
-    imgData=cv.toDataURL('image/jpeg',.75);$('pv').src=imgData;$('pv').style.display='block';URL.revokeObjectURL(u)};
+    imgData=cv.toDataURL('image/jpeg',.7);$('pv').src=imgData;$('pv').style.display='block';URL.revokeObjectURL(u)};
   img.onerror=()=>toast('Nie udało się wczytać zdjęcia');img.src=u;
 };
 $('form').onsubmit=async e=>{
@@ -278,13 +396,13 @@ $('form').onsubmit=async e=>{
     title,cat:formCat,url:/^https:\/\//i.test(url)?url:'',src:srcOf(url),time:$('fTime').value.trim(),
     ing:$('fIng').value.trim(),steps:$('fSteps').value.trim(),notes:$('fNotes').value.trim(),img:imgData,
     fav:!!editing?.fav,created:editing?.created||Date.now()};
-  try{await put(r);close('edit');if(editing)openView(r.id);toast('Zapisano')}catch(e){}
+  try{await save(r);close('edit');if(editing)openView(r.id);toast('Zapisano')}catch(e){}
 };
 
-// --- kopia zapasowa ---
+// ---------- kopia zapasowa ----------
 $('bkOut').onclick=()=>{
-  if(!recipes.length){toast('Nie masz jeszcze przepisów');return}
-  const json=JSON.stringify({app:'moje-przepisy',v:1,date:new Date().toISOString(),recipes});
+  const list=live();if(!list.length){toast('Nie masz jeszcze przepisów');return}
+  const json=JSON.stringify({app:'moje-przepisy',v:1,date:new Date().toISOString(),recipes:list.map(({dirty,...r})=>r)});
   if(AND)AND.saveBackup(json);else toast('Dostępne w aplikacji na telefonie');
 };
 $('bkIn').onchange=()=>{
@@ -295,24 +413,33 @@ $('bkIn').onchange=()=>{
       const d=JSON.parse(fr.result),list=Array.isArray(d)?d:d.recipes;
       if(!Array.isArray(list))throw 0;
       let n=0;
-      for(const r of list){if(r&&typeof r.id==='string'&&typeof r.title==='string'){await tx('readwrite',st=>st.put(r));n++}}
-      recipes=(await tx('readonly',st=>st.getAll()))||[];render();
-      toast('Wczytano '+n+plural(n));
+      for(const r of list){if(r&&typeof r.id==='string'&&typeof r.title==='string'&&!r.deleted){const x={...r,updated:Date.now(),dirty:!!book};await localPut(x);setLocal(x);n++}}
+      render();sync();toast('Wczytano '+n+plural(n));
     }catch(e){toast('To nie jest plik kopii przepisów')}
     $('bkIn').value='';
   };
   fr.readAsText(f);
 };
 
-// --- szczegóły ---
+// ---------- szczegóły ----------
+let viewId=null;
 function shareText(r){
   return r.title+'\n\n'+(r.ing?'Składniki:\n'+r.ing+'\n\n':'')+(r.steps?'Przygotowanie:\n'+r.steps+'\n\n':'')+(r.url||'');
 }
+function refreshView(){
+  if(!viewId||!$('view').classList.contains('on'))return;
+  const r=recipes.find(x=>x.id===viewId);
+  if(!r||r.deleted){close('view');return}
+  if($('edit').classList.contains('on'))return;
+  openView(viewId);
+}
 function openView(id){
-  const r=recipes.find(x=>x.id===id);if(!r)return;
+  const r=recipes.find(x=>x.id===id);if(!r||r.deleted)return;
+  const same=viewId===id;viewId=id;
   const c=catOf(r.cat),s=SRC[r.src]||SRC.web;
   const ing=(r.ing||'').split('\n').map(x=>x.trim()).filter(Boolean);
   const st=(r.steps||'').split('\n').map(x=>x.replace(/^\s*\d+[.)]\s*/,'').trim()).filter(Boolean);
+  const checked=!same?[]:[...$('dt').querySelectorAll('.ing li.ok')].map(li=>li.textContent);
   $('dt').style.setProperty('--tc',c.c);
   $('dt').innerHTML=`<div class="hero">${r.img&&r.img.startsWith('data:image/')?`<img src="${esc(r.img)}" alt="">`:`<svg><use href="#i-${c.k}"/></svg>`}<button class="x" data-close aria-label="Zamknij">×</button></div>
    <h2>${esc(r.title)}</h2>
@@ -321,20 +448,20 @@ function openView(id){
     ${r.url?`<a class="btn p" id="vOpen" href="${esc(r.url)}"><svg><use href="#${s[0]}"/></svg>${s[2]}</a>`:''}
     <button class="btn" id="vFav"><svg><use href="#${r.fav?'i-heart':'i-heart-o'}"/></svg>${r.fav?'Ulubiony':'Do ulubionych'}</button>
    </div>
-   ${ing.length?`<h3>Składniki</h3><ul class="ing">${ing.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
+   ${ing.length?`<h3>Składniki</h3><ul class="ing">${ing.map(x=>`<li${checked.includes(x)?' class="ok"':''}>${esc(x)}</li>`).join('')}</ul>`:''}
    ${st.length?`<h3>Przygotowanie</h3><ol class="steps">${st.map(x=>`<li><span>${esc(x)}</span></li>`).join('')}</ol>`:''}
    ${r.notes?`<h3>Notatki</h3><div class="notes">${esc(r.notes)}</div>`:''}
    ${!ing.length&&!st.length&&!r.notes?'<p class="hint" style="margin-top:16px">Brak szczegółów — kliknij Edytuj, aby dopisać składniki i kroki.</p>':''}
    <div class="row" style="margin-top:22px"><button class="btn y" id="vEdit">Edytuj</button>${AND?'<button class="btn" id="vShare">Wyślij</button>':''}<button class="btn d" id="vDel">Usuń</button></div>
-   <div class="cfm" id="cfm"><p style="margin:0 0 8px"><b>Usunąć ten przepis?</b> Tego nie da się cofnąć.</p><div class="row"><button class="btn p" id="vYes">Tak, usuń</button><button class="btn" id="vNo">Anuluj</button></div></div>`;
+   <div class="cfm" id="cfm"><p style="margin:0 0 8px"><b>Usunąć ten przepis?</b> ${book?'Zniknie u wszystkich w książce.':'Tego nie da się cofnąć.'}</p><div class="row"><button class="btn p" id="vYes">Tak, usuń</button><button class="btn" id="vNo">Anuluj</button></div></div>`;
   $('dt').querySelectorAll('.ing li').forEach(li=>li.onclick=()=>li.classList.toggle('ok'));
   if($('vOpen')&&AND)$('vOpen').onclick=e=>{e.preventDefault();AND.openUrl(r.url)};
-  $('vFav').onclick=async()=>{try{await put({...r,fav:!r.fav});openView(r.id)}catch(e){}};
+  $('vFav').onclick=async()=>{try{await save({...r,fav:!r.fav});openView(r.id)}catch(e){}};
   $('vEdit').onclick=()=>openForm(r);
   if($('vShare'))$('vShare').onclick=()=>AND.shareText(shareText(r));
   $('vDel').onclick=()=>{$('cfm').style.display='block';$('cfm').scrollIntoView({behavior:'smooth',block:'nearest'})};
   $('vNo').onclick=()=>{$('cfm').style.display='none'};
-  $('vYes').onclick=async()=>{try{await del(r.id);close('view');toast('Usunięto')}catch(e){toast('Nie udało się usunąć')}};
+  $('vYes').onclick=async()=>{try{await remove(r);close('view');viewId=null;toast('Usunięto')}catch(e){toast('Nie udało się usunąć')}};
   if(!$('view').classList.contains('on')){open('view');$('view').querySelector('.pan').scrollTop=0}
 }
 
